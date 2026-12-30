@@ -1,152 +1,95 @@
-# Precursor-Set-Prediction-via-Graph-Conditioned-Sequence-Generation (Conceptual Pipeline)
+# Hybrid-STEMSeg: centroid-robust atomic-site localization in noisy STEM images
 
-This repository is a **non-enabling Proof-of-Concept** for the paper:
+Hybrid-STEMSeg is a binary segmentation network that combines a U-Net-style convolutional encoder–decoder with a Transformer bottleneck. Atomic sites are recovered from the predicted mask as the centroids of connected components. This repository contains the code to rebuild the datasets, train every model, and rerun the evaluations.
 
-**“Combinatorial Precursor Set Prediction for Inorganic Materials Synthesis via Graph-Conditioned Sequence Generation”**
+The main dataset is experimental HAADF-STEM of an Sm-doped BiFeO₃ (Sm-BFO) composition series. The primary target, `xy_COM`, is the center of mass of each five-column unit cell. A secondary target, `xy_atms`, marks the individual Bi/Sm and Fe columns.
 
-## Why this is “concept-only”
+Datasets and trained weights are too large for GitHub. Scripts download the public data and rebuild the exact splits, and `REPRODUCE.md` explains how to train each model.
 
-Some aspects of the method may be subject to **US patent rights**. To respect that, this public package provides:
-- the **conceptual pipeline** (what components exist and how information flows),
-- high-level **training/evaluation protocol descriptions**,
-- and **proof sketches** for key design choices,
+## Installation
 
-but it **omits the operational implementation** that could enable construction of the potentially patent-relevant system.
+You need Python 3.10 or newer and a CUDA GPU for training. The experiments ran on one 12 GB GPU (RTX 3080 Ti).
 
-## Runnable conceptual demo
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
 
-This repository includes a tiny runnable conceptual script:
+Run all commands from the repository root.
 
-- `concept_demo.py`
+## Quick start
 
-Run:
+Build the diagnostic split and train Hybrid-STEMSeg with its selected settings:
 
-`python concept_demo.py`
+```bash
+python scripts/prepare_datasets.py --stages diagnostic
+python -m gan_seg.train_benchmark --config experiments/configs/com/hybrid_nogan_sm_bfo_com_seed42.json
+python -m gan_seg.ce_arch_hpo_pipeline --phase eval
+```
 
-What it demonstrates:
-- conceptual target parsing + modality conditioning,
-- retrieval-only baseline vs conceptual fused generator,
-- provenance tracing for predicted precursors,
-- feasibility check (element-coverage),
-- toy metrics (EM, Hit@k, Jaccard),
-- toy combinatorial-ceiling summary (seen vs unseen precursor sets).
+## Reproducing the full study
 
-What it does **not** provide:
-- production model architecture/weights,
-- actual training/inference implementation,
-- operational pipeline details.
+```bash
+python scripts/prepare_datasets.py            # download and build all datasets
+python -m gan_seg.run_pipeline all            # full hyperparameter search and all evaluations
+```
 
-### Demo output structure
+The full pipeline trains about 140 models and takes roughly two to three GPU-days. To train only the winning settings found in the study:
 
-For each target, the script prints:
-- retrieval-only baseline output,
-- conceptual fused prediction,
-- toy ground truth,
-- per-precursor provenance (`composition-rule`, `retrieval-prior`, `structure+composition`),
-- toy metrics.
+```bash
+python -m gan_seg.run_pipeline all --fast
+```
 
-At the end, it prints aggregate toy metrics and a toy combinatorial-ceiling summary.
+Stages can be run separately. `python -m gan_seg.run_pipeline --list` shows what each stage runs.
 
-## Data processing guide (no bundled data)
+| Stage | Contents |
+|---|---|
+| `train-diagnostic` | Learning-rate search for five architectures on the 11/3 split |
+| `train-ablations` | Optimizer and positive-class-weight ablations |
+| `train-holdout` | Nested search and matched-setting training on three 9/2/3 parent-holdout splits |
+| `train-individual` | Models trained on individual-column targets, including AtomAI and AtomSegNet |
+| `eval-diagnostic` | Noise and corruption robustness, matching methods, structural errors, efficiency |
+| `eval-ablations` | Evaluation of all search trials and ablations |
+| `eval-external` | Few-shot adaptation to the Pt/Fe and Foundry datasets |
+| `eval-holdout` | Geometry, matching tolerance, lattice deformation, conventional fitting, scale, scan distortion |
+| `eval-individual` | Evaluation on individual-column targets |
+| `eval-additional` | Repeated noise draws, paired statistics, column recovery, calibration, selection sensitivity |
 
-To keep this repository lightweight and avoid distributing large raw/processed files, the `data/` folder is **not bundled**.
-Instead, we provide the processing code used for the main pipeline preprocessing flow.
+`bash evaluate_all.sh` runs all evaluation stages on existing checkpoints.
 
-### Data sources used in the main pipeline
+## Models
 
-The data used in the main pipeline is derived from the following public sources:
+| Model | Key | Architecture |
+|---|---|---|
+| Hybrid-STEMSeg | `hybrid-nogan` | CNN encoder–decoder with Transformer bottleneck (`gan_seg/model.py`) |
+| Hybrid-NoTransformer | `hybrid-notransformer` | Same network with the Transformer bottleneck removed |
+| U-Net | `unet` | `segmentation_models_pytorch` U-Net, ResNet-34 encoder |
+| DeepLabV3+ | `deeplabv3plus` | `segmentation_models_pytorch` DeepLabV3+, ResNet-34 encoder |
+| SegFormer | `segformer` | Hugging Face `nvidia/mit-b0` |
 
-- **Kononova et al. (2019), text-mined synthesis recipes**
-  - Repository: https://github.com/CederGroupHub/text-mined-synthesis_public
+Models are trained with a weighted binary cross-entropy plus Dice loss. Predictions are thresholded at probability 0.5, and centroids are matched to reference sites within 6 px unless an analysis states otherwise.
 
-- **Lee et al. (2025), text-mined solid-state recipes with impurity phases**
-  - Repository: https://github.com/slee-lab/solid-state-recipes-with-impurity
+## Repository layout
 
-- **Materials Project structures** (for structure-aware context where available in the full pipeline)
-  - Documentation: https://docs.materialsproject.org/apps/explorer-apps/synthesis-explorer/background
+| Path | Contents |
+|---|---|
+| `REPRODUCE.md` | Training settings, commands for every experiment, and output locations |
+| `data/README.md` | Dataset sources, splits, and preprocessing |
+| `data/split_recipe_sm_bfo_com.json` | Reference splits and checksums |
+| `scripts/` | Dataset download and preparation |
+| `experiments/configs/` | Training configs for individual models |
+| `gan_seg/train_benchmark.py` | Training loop and model factory |
+| `gan_seg/run_pipeline.py` | Runs experiment stages in order |
+| `gan_seg/ce_*.py` | Experiment and evaluation modules |
+| `EXCLUDED.md` | What is left out of this repository and why |
 
-### Included preprocessing code
+Generated results go to `results_communications_engineering/`.
 
-This repository includes the key preprocessing scripts and data utilities:
+## Citation
 
-- `scripts/01_build_kononova_processed.py`
-- `scripts/02_build_lee2025_processed.py`
-- `scripts/03_merge_datasets.py`
-- `src/config.py`
-- `src/data/` (parsers, normalization, validation helpers)
+Please cite the associated publication when using this code, and cite the datasets listed in `data/README.md`.
 
-### Expected raw-data layout
+## License
 
-Place downloaded source files in:
-
-- `data/raw/SS_rxns_80806.json.gz`
-- `data/raw/solid-state_dataset_2019-06-27_upd.json`
-- `data/raw/kononova2019/...`
-- `data/raw/lee2025/...`
-
-### Run preprocessing
-
-From repository root:
-
-1. `python scripts/01_build_kononova_processed.py`
-2. `python scripts/02_build_lee2025_processed.py`
-3. `python scripts/03_merge_datasets.py`
-
-Outputs are written under `data/processed/` (created locally).
-
-### Intended use for reviewers
-
-- Reviewers can inspect the data provenance and the exact preprocessing workflow code.
-- The runnable demo (`concept_demo.py`) is conceptual and does not consume the full production data pipeline.
-- Full operational training/inference code remains intentionally omitted for patent-related non-enabling disclosure.
-
-## Conceptual workflow (end-to-end)
-
-1. **Target representation**
-   - Parse the target material composition.
-   - Optionally (when available), attach structural context from a crystallographic source.
-
-2. **Conditioning signals**
-   - **Composition conditioning**: use compositional descriptors to summarize element ratios and chemistry statistics.
-   - **Structure conditioning (optional)**: use a learned structural embedding to capture coordination/geometry constraints.
-
-3. **Context retrieval (optional; used as priors)**
-   - Retrieve historical synthesis “neighbor” contexts using a similarity signal computed from available attributes.
-   - Fuse retrieved contexts with the generative pathway so the model can exploit known chemistry patterns.
-
-4. **Combinatorial generative step**
-   - Generate a *set* of precursor tokens (variable-size) using an encoder-decoder model under a constrained sequence formulation.
-   - Decode until termination (e.g., EOS), then convert token sequences into a precursor set.
-
-5. **Post-processing + feasibility checks (conceptual)**
-   - Normalize predicted precursor strings.
-   - Optionally apply light feasibility filters (e.g., ensure predicted precursors match element coverage implied by the target).
-
-## Evaluation (high level)
-
-The public repo describes evaluation concepts, not the full operational benchmark code:
-- **Set-level Exact Match (EM)**.
-- **Hit@k** (whether the ground-truth set is present in the top-k predicted set candidates).
-- **Token-level overlap metrics** (precision/recall style comparisons).
-
-## What reviewers/readers can reproduce
-
-Readers can understand:
-- how composition/structure signals interact with retrieval priors,
-- how the method avoids being limited to a closed candidate pool,
-- and why the approach targets **combinatorial generalization**.
-
-For operational reproduction, contact the authors for the appropriate restricted artifacts if applicable.
-
-## License / patent notice
-This project is the subject of a U.S. patent filing.
-To protect the IP, certain files and implementation details are withheld from public release.
-Reviewers or collaborators who require access to specific artifacts that do not jeopardize the patent may request
-them from the authors:
-   1. Yaser Mike Banad: bana@ou.edu
-   2. Gourab Datta: gourab.datta-1@ou.edu
-
-Please add a short justification for your request and the exact files you need.
-
-See `PATENT_NOTICE.md`.
-
+Original INQUIRE Lab code is licensed under PolyForm Noncommercial License 1.0.0. Original INQUIRE Lab datasets, figures, and documentation are licensed under CC BY-NC 4.0. See [LICENSE](LICENSE) for scope and the full license texts. Materials from other rights holders retain their original terms. This includes the public datasets, pretrained weights (SegFormer `nvidia/mit-b0`, ResNet-34 encoders), and the MIT-licensed AtomSegNet architecture in `gan_seg/models_atomsegnet.py`.
